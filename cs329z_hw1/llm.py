@@ -56,6 +56,7 @@ DEFAULT_MODELS = {
 # OpenAI-compatible API. Model names carry the provider as a prefix
 # ("openai/gpt-6-luna"); https://openrouter.ai/models lists them.
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
+DEEPSEEK_URL = "https://api.deepseek.com"
 
 # Reasoning effort requested from models that accept it (GPT-5 and GPT-6).
 # Override with CS329Z_REASONING_EFFORT.
@@ -69,6 +70,9 @@ DEFAULT_REASONING_EFFORT = "low"
 # https://openrouter.ai/models on 2026-10-05 (the same as OpenAI's list
 # prices).
 PRICES = {
+    # DeepSeek official peak USD rates (2026-11-12); off-peak bills are lower.
+    # https://api-docs.deepseek.com/quick_start/pricing/
+    "deepseek-flash": (0.30, 0.006, 1.20),
     "gpt-4.1": (2.00, 0.50, 8.00),
     "gpt-4.1-mini": (0.40, 0.10, 1.60),
     "gpt-4.1-nano": (0.10, 0.025, 0.40),
@@ -221,7 +225,8 @@ class LM:
     ----------
     model:
         A role ("grading", "user", "judge"), an OpenRouter model name such
-        as "openai/gpt-6-sol", or ``None`` for "grading".
+        as "openai/gpt-6-sol", "deepseek-flash" for DeepSeek's official
+        API (non-thinking mode), or ``None`` for "grading".
     temperature, max_tokens:
         Sampling settings. They are part of the cache key. Reasoning models
         spend part of ``max_tokens`` on hidden reasoning, so keep it large.
@@ -350,16 +355,18 @@ class LM:
             )
 
     def _complete(self, messages: list[Message]) -> tuple[str, dict]:
+        deepseek = self.model == "deepseek-flash"
         if self._client is None:
             from openai import OpenAI
 
-            key = os.environ.get("OPENROUTER_API_KEY")
+            key_name = "DEEPSEEK_API_KEY" if deepseek else "OPENROUTER_API_KEY"
+            key = os.environ.get(key_name)
             if not key:
                 raise RuntimeError(
-                    "OPENROUTER_API_KEY is not set. Copy .env.example to .env and add your key."
+                    f"{key_name} is not set. Copy .env.example to .env and add your key."
                 )
             self._client = OpenAI(
-                base_url=OPENROUTER_URL,
+                base_url=DEEPSEEK_URL if deepseek else OPENROUTER_URL,
                 api_key=key,
                 max_retries=6,
                 timeout=120,
@@ -371,12 +378,15 @@ class LM:
             "max_tokens": self.max_tokens,
             # OpenRouter extensions: the reasoning effort, and the request
             # that the response carry the cost of the call.
-            "extra_body": {"usage": {"include": True}},
+            "extra_body": (
+                {"thinking": {"type": "disabled"}}
+                if deepseek else {"usage": {"include": True}}
+            ),
         }
         if self.model not in _NO_TEMPERATURE:
             kwargs["temperature"] = self.temperature
         effort = os.environ.get("CS329Z_REASONING_EFFORT", DEFAULT_REASONING_EFFORT)
-        if effort and self.model not in _NO_EFFORT:
+        if not deepseek and effort and self.model not in _NO_EFFORT:
             kwargs["extra_body"]["reasoning"] = {"effort": effort}
         try:
             response = self._client.chat.completions.create(**kwargs)
@@ -396,7 +406,10 @@ class LM:
         text = choice.message.content or ""
         u = response.usage
         details = getattr(u, "prompt_tokens_details", None)
-        cached = getattr(details, "cached_tokens", 0) or 0
+        cached = (
+            getattr(u, "prompt_cache_hit_tokens", 0) if deepseek
+            else getattr(details, "cached_tokens", 0)
+        ) or 0
         out_details = getattr(u, "completion_tokens_details", None)
         reasoning = getattr(out_details, "reasoning_tokens", 0) or 0
         usage = {

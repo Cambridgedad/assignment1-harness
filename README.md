@@ -31,6 +31,11 @@ where things are.
    Open `.env` and fill in `OPENROUTER_API_KEY`. The file is gitignored. Do not
    commit it.
 
+   For DeepSeek's official API, fill in `DEEPSEEK_API_KEY` instead and set
+   `CS329Z_GRADING_MODEL`, `CS329Z_USER_MODEL`, and `CS329Z_JUDGE_MODEL`
+   to `deepseek-flash`. This uses non-thinking mode. Local cost estimates
+   use peak USD rates; actual off-peak charges are lower.
+
 
 3. Unpack the email archive. It ships in the repository as
    `data/emails.jsonl.gz` (19 MB). This command verifies its checksum and
